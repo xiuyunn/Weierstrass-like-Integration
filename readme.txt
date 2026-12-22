@@ -1,9 +1,9 @@
 # Maple implementation of Symbolic Integration in Weierstrass-like Extensions
 
-Save the two `.mpl` files in the same directory. In a Maple worksheet, set the current directory to that folder or use the absolute path in `read`. Use 1-D Maple input.
+Save weierstrass_reduction.txt and weierstrass_examples.mpl in the same directory. In a Maple worksheet, set the current directory to that folder or use absolute paths in the read commands. Use 1-D Maple input.
 
 ```maple
-read "weierstrass_reduction.mpl":
+read "weierstrass_reduction.txt":
 R := WeierstrassReduction:
 K := R:-QuadraticField(4*t^3-g2*t-g3, t, y, x):
 g, h, s, ell, eta := R:-WholeReduction(t^4, K);

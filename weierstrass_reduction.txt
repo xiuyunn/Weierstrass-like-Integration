@@ -1,0 +1,487 @@
+# Symbolic Integration in Weierstrass-like Extensions
+# In this package, t and y are independent Maple names and y represents t'.
+# A field description stores the relation, derivation and chosen integral basis.
+
+WeierstrassReduction := module()
+option package;
+
+export SplittingFactorization, Field, QuadraticField, Normalize, Deriv,
+       FractionDecomposition, CanonicalParts, DifferentialDenominator,
+       HermiteReduction, SpecialReduction, PolynomialReduction, WholeReduction,
+       InFieldPrimitive, ElementaryDegreeObstruction, WpPowerReduction;
+
+local BaseDerivative, Monic, PolynomialGCD, SquarefreeBlocks, InverseMod,
+      Residue, ReduceRational, Coordinates, FromCoordinates, CommonFraction,
+      ProperPart, HighestBlock, HermiteNormal, SpecialPart, PolynomialPart,
+      CheckQuadratic, RemovePolynomialY, FormalPrimitive, BaseRationalPrimitive;
+
+BaseDerivative := proc(f, base)
+    if type(base, procedure) then
+        return normal(base(f));
+    end if;
+    return normal(diff(f, base));
+end proc;
+
+Monic := proc(p, v)
+    local P;
+    P := expand(normal(p));
+    if P = 0 then
+        return 0;
+    end if;
+    return expand(normal(P/lcoeff(P, v)));
+end proc;
+
+PolynomialGCD := proc(a, b, v)
+    # Factors independent of v are units in the coefficient field.
+    return Monic(gcd(numer(normal(a)), numer(normal(b))), v);
+end proc;
+
+SquarefreeBlocks := proc(p, v)
+    local data, block;
+    if degree(p, v) = 0 then
+        return [];
+    end if;
+    data := sqrfree(expand(numer(normal(p))), v);
+    return [seq([Monic(block[1], v), block[2]], block in data[2])];
+end proc;
+
+InverseMod := proc(p, modulus, v)
+    local reduced, inverse, other, divisor;
+    reduced := expand(normal(rem(expand(p), modulus, v)));
+    if reduced = 0 then
+        error "zero is not invertible modulo %1", modulus;
+    end if;
+    if degree(reduced, v) = 0 then
+        return normal(1/reduced);
+    end if;
+    divisor := gcdex(reduced, modulus, v, 'inverse', 'other');
+    if normal(divisor-1) <> 0 then
+        error "cannot invert %1 modulo %2", p, modulus;
+    end if;
+    return expand(normal(inverse));
+end proc;
+
+Residue := proc(f, modulus, v)
+    local a, inverse;
+    a := normal(f);
+    inverse := InverseMod(denom(a), modulus, v);
+    return expand(normal(rem(expand(numer(a)*inverse), modulus, v)));
+end proc;
+
+# Appendix A. Returns D_N, D_S, with the leading coefficient in D_N.
+SplittingFactorization := proc(D, m, t::name, y::name, base)
+    local P, normalPart, specialPart, block, v, mu, derivative, R, G;
+    P := expand(normal(D));
+    if P = 0 or has(P, y) or has(denom(normal(P)), t)
+       or not type(P, polynom(anything, t)) then
+        error "D must be a nonzero polynomial in t over the base field";
+    end if;
+    normalPart := lcoeff(P, t);
+    specialPart := 1;
+    for block in SquarefreeBlocks(P, t) do
+        v, mu := op(block);
+        derivative := expand(BaseDerivative(v, base)+diff(v, t)*y);
+        # Clear coefficient denominators before taking the resultant.
+        # These denominators are units in k[t].
+        R := resultant(numer(normal(derivative)), numer(normal(m)), y);
+        G := PolynomialGCD(R, v, t);
+        specialPart := expand(normal(specialPart*G^mu));
+        normalPart := expand(normal(normalPart*normal(v/G)^mu));
+    end do;
+    return normalPart, specialPart;
+end proc;
+
+# Rational expressions in the y-power basis. Invert the reduced denominator
+# using the same modular inverse as in the local reductions.
+ReduceRational := proc(f, m, y)
+    local a, numerator, denominator, inverse;
+    a := normal(f);
+    numerator := rem(expand(numer(a)), m, y);
+    denominator := rem(expand(denom(a)), m, y);
+    inverse := InverseMod(denominator, m, y);
+    return normal(rem(expand(numerator*inverse), m, y));
+end proc;
+
+Normalize := proc(f, K::table)
+    return ReduceRational(f, K["m"], K["y"]);
+end proc;
+
+Deriv := proc(f, K::table)
+    local a, t, y;
+    t, y := K["t"], K["y"];
+    a := Normalize(f, K);
+    return Normalize(BaseDerivative(a, K["base"])+y*diff(a, t)
+                     +K["yprime"]*diff(a, y), K);
+end proc;
+
+Coordinates := proc(f, K)
+    local a, v, y, n, i;
+    y, n := K["y"], K["n"];
+    a := expand(Normalize(f, K));
+    if K["powerbasis"] then
+        return [seq(normal(coeff(a, y, i-1)), i = 1..n)];
+    end if;
+    v := K["basisinverse"] . Vector(n, i -> coeff(a, y, i-1));
+    return [seq(normal(v[i]), i = 1..n)];
+end proc;
+
+FromCoordinates := proc(coefs, K)
+    local i, W;
+    W := K["basis"];
+    return normal(add(coefs[i]*W[i], i = 1..nops(W)));
+end proc;
+
+CommonFraction := proc(coefs, t)
+    local z, combined, d, A, scale, i;
+    # A dummy variable packs the coordinates without mixing their terms.
+    combined := normal(add(coefs[i]*z^(i-1), i = 1..nops(coefs)));
+    d := expand(denom(combined));
+    scale := lcoeff(d, t);
+    A := expand(numer(combined)/scale);
+    return expand(normal(d/scale)),
+           [seq(expand(normal(coeff(A, z, i-1))), i = 1..nops(coefs))];
+end proc;
+
+FractionDecomposition := proc(f, K::table)
+    return CommonFraction(Coordinates(f, K), K["t"]);
+end proc;
+
+DifferentialDenominator := proc(K::table)
+    return K["e"];
+end proc;
+
+# Hermite reduction in a general extension. The caller supplies a global
+# integral basis for the monic, absolutely irreducible relation m(t,y).
+Field := proc(m, t::name, y::name, base, basis::list)
+    local K, M, powers, W, n, i, j, rows, entries, e, dummy;
+    if t = y or not type(base, {name, procedure}) then
+        error "use distinct names t and y and a base variable or derivation";
+    end if;
+    if type(base, name) and (base = t or base = y) then
+        error "the base variable must differ from t and y";
+    end if;
+    M := expand(normal(m));
+    if not type(M, polynom(anything, t))
+       or not type(M, polynom(anything, y))
+       or has(denom(normal(M)), {t, y})
+       or degree(M, y) < 1 or normal(lcoeff(M, y)-1) <> 0 then
+        error "m must be a polynomial in t and y, monic of positive degree in y";
+    end if;
+    n := degree(M, y);
+    if nops(basis) <> n then
+        error "the integral basis must contain %1 elements", n;
+    end if;
+    K := table():
+    K["t"], K["y"], K["base"], K["n"], K["m"] := t, y, base, n, M;
+    K["yprime"] := Normalize(-(BaseDerivative(M, base)+y*diff(M, t))/diff(M, y), K);
+    powers := [seq(y^(i-1), i = 1..n)];
+    W := [seq(Normalize(basis[i], K), i = 1..n)];
+    K["basis"] := W;
+    K["powerbasis"] := evalb(W = powers);
+    if not K["powerbasis"] then
+        M := Matrix(n, n, (i,j) -> coeff(expand(W[j]), y, i-1));
+        K["basisinverse"] := LinearAlgebra:-MatrixInverse(M);
+    end if;
+    rows := [seq(Coordinates(Deriv(W[i], K), K), i = 1..n)];
+    entries := [seq(seq(rows[i][j], j = 1..n), i = 1..n)];
+    e, dummy := CommonFraction(entries, t);
+    K["e"] := e;
+    K["quadratic"] := false;
+    return K;
+end proc;
+
+QuadraticField := proc(q, t::name, y::name, base)
+    local Q, K, normalQ, specialQ;
+    Q := expand(normal(q));
+    if not type(Q, polynom(anything, t)) or has(Q, y)
+       or has(denom(normal(Q)), t) or degree(Q, t) < 1 then
+        error "q must be a nonconstant polynomial in t";
+    end if;
+    if PolynomialGCD(Q, diff(Q, t), t) <> 1 then
+        error "q must be squarefree";
+    end if;
+    K := Field(y^2-Q, t, y, base, [1,y]);
+    normalQ, specialQ := SplittingFactorization(Q, K["m"], t, y, base);
+    K["quadratic"], K["q"] := true, Q;
+    K["qN"], K["qS"] := normalQ, specialQ;
+    return K;
+end proc;
+
+# For d = left*right with coprime factors, take the proper fraction
+# supported at left. The other proper part and the polynomial stay together.
+ProperPart := proc(A, d, left, K)
+    local t, inverse, coefs, i;
+    t := K["t"];
+    if degree(left, t) = 0 then
+        return 0;
+    end if;
+    inverse := InverseMod(expand(normal(d/left)), left, t);
+    coefs := [seq(normal(rem(expand(A[i]*inverse), left, t)/left),
+                  i = 1..nops(A))];
+    return FromCoordinates(coefs, K);
+end proc;
+
+CanonicalParts := proc(f, K::table)
+    local d, A, dn, ds, normalPart, t, y;
+    t, y := K["t"], K["y"];
+    d, A := FractionDecomposition(f, K);
+    dn, ds := SplittingFactorization(d, K["m"], t, y, K["base"]);
+    normalPart := ProperPart(A, d, dn, K);
+    return normalPart, normal(Normalize(f, K)-normalPart);
+end proc;
+
+HighestBlock := proc(d, t)
+    local block, v, mu;
+    v, mu := 1, 0;
+    for block in SquarefreeBlocks(d, t) do
+        if block[2] > mu then
+            v, mu := op(block);
+        end if;
+    end do;
+    return v, mu;
+end proc;
+
+# Hermite reduction of the normal part; equations (reduction) and (addition).
+HermiteNormal := proc(workStart, K)
+    local work, g, t, W, n, d, A, v, mu, columns, matrix, rhs, r, i, j,
+          piece, e1, inv, correction, h, nextMu;
+    t, W, n := K["t"], K["basis"], K["n"];
+    work, g := workStart, 0;
+    d, A := FractionDecomposition(work, K);
+    v, mu := HighestBlock(d, t);
+    while mu > 1 do
+        # Columns are coordinates of d*D(omega_j/v^(mu-1)).
+        columns := [seq(Coordinates(d*Deriv(W[j]/v^(mu-1), K), K), j = 1..n)];
+        matrix := Matrix(n, n, (i,j) -> columns[j][i]);
+        rhs := LinearAlgebra:-LinearSolve(matrix, Vector(A));
+        r := [seq(Residue(rhs[i], v, t), i = 1..n)];
+        piece := FromCoordinates(r, K)/v^(mu-1);
+        e1 := expand(normal(K["e"]/PolynomialGCD(K["e"], v, t)));
+        if degree(e1, t) > 0 then
+            # v^(mu-1)*correction = -r modulo e1.
+            inv := InverseMod(v^(mu-1), e1, t);
+            correction := [seq(expand(normal(rem(expand(-r[i]*inv), e1, t))),
+                               i = 1..n)];
+            piece := normal(piece+FromCoordinates(correction, K));
+        end if;
+        g := normal(g+piece);
+        work := normal(work-Deriv(piece, K));
+        d, A := FractionDecomposition(work, K);
+        v, nextMu := HighestBlock(d, t);
+        if nextMu >= mu then
+            error "Hermite step did not lower the maximum pole multiplicity";
+        end if;
+        mu := nextMu;
+    end do;
+    h := ProperPart(A, d, expand(normal(d/PolynomialGCD(d, K["e"], t))), K);
+    return g, normal(work-h), h;
+end proc;
+
+# Returns g, f0, h, where N(f) = D(g) + f0 + h.
+HermiteReduction := proc(f, K::table)
+    local normalPart, specialPart;
+    normalPart, specialPart := CanonicalParts(f, K);
+    return HermiteNormal(normalPart, K);
+end proc;
+
+CheckQuadratic := proc(K)
+    if not K["quadratic"] or degree(K["q"], K["t"]) < 3 then
+        error "use QuadraticField with a squarefree q of degree at least 3";
+    end if;
+end proc;
+
+# The caller assumes every special point is constant. Test this condition
+# on the blocks encountered in the input, rather than solving the ODE.
+SpecialPart := proc(workStart, K)
+    local t, y, q, work, g, f1, d, A, v, mu, u, qv, vt, b, a, piece,
+          residueB, newNormal, s, nextMu;
+    CheckQuadratic(K);
+    t, y, q := K["t"], K["y"], K["q"];
+    work, g, f1 := workStart, 0, 0;
+    d, A := FractionDecomposition(work, K);
+    v, mu := HighestBlock(d, t);
+    while mu > 0 do
+        if rem(K["qS"], v, t) <> 0 or BaseDerivative(v, K["base"]) <> 0 then
+            error "special block %1 is outside the constant-special-point hypothesis", v;
+        end if;
+        u := expand(normal(d/v^mu));
+        qv := expand(normal(q/v));
+        vt := diff(v, t);
+        b := Residue(2*A[1]/((1-2*mu)*u*qv*vt), v, t);
+        piece := b*y/v^mu;
+        work := normal(work-Deriv(piece, K));
+        g := normal(g+piece);
+        if mu > 1 then
+            # Recover the top y-coefficient modulo v. Any q_N denominator
+            # is coprime to v, so it can be inverted in this residue ring.
+            residueB := Residue(d*coeff(expand(work), y, 1), v, t);
+            a := Residue(residueB/((mu-1)*u*vt), v, t);
+            piece := -a/v^(mu-1);
+            work := normal(work-Deriv(piece, K));
+            g := normal(g+piece);
+        end if;
+        d, A := FractionDecomposition(work, K);
+        newNormal := ProperPart(A, d, PolynomialGCD(d, K["e"], t), K);
+        f1 := normal(f1+newNormal);
+        work := normal(work-newNormal);
+        d, A := FractionDecomposition(work, K);
+        if mu = 1 then
+            break;
+        end if;
+        v, nextMu := HighestBlock(d, t);
+        if nextMu >= mu then
+            error "special step did not lower the maximum pole multiplicity";
+        end if;
+        mu := nextMu;
+    end do;
+    s := ProperPart(A, d, d, K);
+    return g, normal(f1+work-s), s;
+end proc;
+
+# Returns g, f1, s, where S(f) = D(g) + f1 + s.
+SpecialReduction := proc(f, K::table)
+    local normalPart, specialPart;
+    CheckQuadratic(K);
+    normalPart, specialPart := CanonicalParts(f, K);
+    return SpecialPart(specialPart, K);
+end proc;
+
+FormalPrimitive := proc(p, t)
+    local i, P;
+    P := expand(p);
+    if P = 0 then
+        return 0;
+    end if;
+    return expand(add(coeff(P, t, i)*t^(i+1)/(i+1), i = 0..degree(P, t)));
+end proc;
+
+PolynomialPart := proc(f, t)
+    local P;
+    P := normal(f);
+    return expand(normal(quo(expand(numer(P)), expand(denom(P)), t)));
+end proc;
+
+# Upsilon. Its derivative removes the polynomial coefficient of y.
+RemovePolynomialY := proc(f, K)
+    local p, t;
+    t := K["t"];
+    p := FormalPrimitive(PolynomialPart(coeff(expand(f), K["y"], 1), t), t);
+    return p, normal(f-Deriv(p, K));
+end proc;
+
+# Returns g, f2, eta, where f = D(g) + f2 + eta.
+PolynomialReduction := proc(f, K::table)
+    local work, t, y, q, d, A, n, g, eta, lambda, delta, piece, correction, f2, previousDegree;
+    CheckQuadratic(K);
+    t, y, q := K["t"], K["y"], K["q"];
+    d, A := FractionDecomposition(f, K);
+    if rem(K["qN"], d, t) <> 0 then
+        error "the input denominator must divide q_N";
+    end if;
+    n := degree(q, t);
+    g, work := RemovePolynomialY(Normalize(f, K), K);
+    eta := PolynomialPart(coeff(expand(work), y, 0), t);
+    while degree(eta, t) >= n-1 do
+        previousDegree := degree(eta, t);
+        lambda := previousDegree-n+1;
+        delta := normal(lcoeff(eta, t)/((lambda+n/2)*lcoeff(q, t)));
+        piece := delta*t^lambda*y;
+        correction, work := RemovePolynomialY(normal(work-Deriv(piece, K)), K);
+        g := normal(g+piece+correction);
+        eta := PolynomialPart(coeff(expand(work), y, 0), t);
+        if degree(eta, t) >= previousDegree then
+            error "polynomial step did not lower the degree";
+        end if;
+    end do;
+    f2 := normal(work-eta);
+    return g, f2, eta;
+end proc;
+
+# Returns g, h, s, ell, eta, in the order used in the paper.
+WholeReduction := proc(f, K::table)
+    local normalPart, specialPart, gh, f0, h, gs, f1, s, gp, ell, eta;
+    CheckQuadratic(K);
+    normalPart, specialPart := CanonicalParts(f, K);
+    gh, f0, h := HermiteNormal(normalPart, K);
+    gs, f1, s := SpecialPart(specialPart, K);
+    gp, ell, eta := PolynomialReduction(normal(f0+f1), K);
+    return normal(gh+gs+gp), h, s, ell, eta;
+end proc;
+
+# Rational base case k = C(x), D = d/dx. A nonzero proper squarefree
+# remainder has a simple pole, ruling out a rational primitive.
+BaseRationalPrimitive := proc(f, x)
+    local work, g, d, v, mu, u, a, piece;
+    work, g := normal(f), 0;
+    d := expand(denom(work));
+    v, mu := HighestBlock(d, x);
+    while mu > 1 do
+        u := expand(normal(d/v^mu));
+        a := Residue(numer(work)/((1-mu)*u*diff(v, x)), v, x);
+        piece := a/v^(mu-1);
+        g := normal(g+piece);
+        work := normal(work-diff(piece, x));
+        d := expand(denom(work));
+        v, mu := HighestBlock(d, x);
+    end do;
+    if degree(d, x) > 0 then
+        return FAIL;
+    end if;
+    return normal(g+FormalPrimitive(work, x));
+end proc;
+
+# For another base derivation, pass a procedure that returns a base
+# primitive of eta or FAIL. Its answer is checked by differentiation.
+InFieldPrimitive := proc(f, K::table, basePrimitive := FAIL)
+    local g, h, s, ell, eta, constantPrimitive;
+    g, h, s, ell, eta := WholeReduction(f, K);
+    if h <> 0 or s <> 0 or ell <> 0 then
+        return FAIL;
+    end if;
+    if eta = 0 then
+        return g;
+    end if;
+    if type(basePrimitive, procedure) then
+        constantPrimitive := basePrimitive(eta);
+    elif type(K["base"], name) then
+        constantPrimitive := BaseRationalPrimitive(eta, K["base"]);
+    else
+        error "supply a base primitive procedure for this derivation";
+    end if;
+    if constantPrimitive = FAIL then
+        return FAIL;
+    end if;
+    if normal(BaseDerivative(constantPrimitive, K["base"])-eta) <> 0 then
+        error "the base procedure did not return a primitive";
+    end if;
+    return normal(g+constantPrimitive);
+end proc;
+
+# TRUE gives the paper's obstruction over algebraically closed constants.
+ElementaryDegreeObstruction := proc(eta, K::table)
+    CheckQuadratic(K);
+    return evalb(degree(eta, K["t"]) > degree(K["q"], K["t"])/2-1);
+end proc;
+
+# Appetizer recurrence in differential form. Returns g and eta with
+# t^n = D(g) + eta for y^2 = 4*t^3-g2*t-g3 and constant g2, g3.
+WpPowerReduction := proc(n::nonnegint, t::name, y::name, g2, g3)
+    local primitive, remainder, j, c2, c3;
+    if n < 2 then
+        return 0, t^n;
+    end if;
+    primitive := Array(0..n):
+    remainder := Array(0..n):
+    primitive[0], primitive[1], primitive[2] := 0, 0, y/6;
+    remainder[0], remainder[1], remainder[2] := 1, t, g2/12;
+    for j from 3 to n do
+        c2 := (2*j-3)*g2/(8*j-4);
+        c3 := (j-2)*g3/(4*j-2);
+        primitive[j] := expand(t^(j-2)*y/(4*j-2)
+                                +c2*primitive[j-2]+c3*primitive[j-3]);
+        remainder[j] := expand(c2*remainder[j-2]+c3*remainder[j-3]);
+    end do;
+    return primitive[n], remainder[n];
+end proc;
+
+end module:

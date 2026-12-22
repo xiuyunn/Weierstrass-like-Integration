@@ -2,13 +2,13 @@
 
 Save weierstrass_reduction.txt and weierstrass_examples.mpl in the same directory. In a Maple worksheet, set the current directory to that folder or use absolute paths in the read commands. Use 1-D Maple input.
 
-```maple
+
 read "weierstrass_reduction.txt":
 R := WeierstrassReduction:
 K := R:-QuadraticField(4*t^3-g2*t-g3, t, y, x):
 g, h, s, ell, eta := R:-WholeReduction(t^4, K);
 R:-Normalize(t^4 - R:-Deriv(g, K) - h - s - ell - eta, K);
-```
+
 
 Here `t` and `y` are unassigned Maple names, `y` represents $t'$, and `x` is the base variable. Symbols `g2` and `g3` are constants under `diff(..., x)`. This call gives
 
@@ -43,10 +43,4 @@ The default base is a rational-function field with derivation $d/dx$, using exac
 
 The general `Field` constructor takes an absolutely irreducible monic relation and a global integral basis as inputs, as in the Hermite theorem. Special, polynomial, and whole reduction require a `QuadraticField` model with squarefree $q$ and $\deg_t q\ge 3$. The constant-special-point hypothesis is an assumption on that model. The implementation checks the special factors encountered in the input and raises an error if one falls outside the hypothesis.
 
-
-## Run the examples
-
-```maple
-read "weierstrass_examples.mpl":
-```
 
